@@ -4,6 +4,14 @@
 
 const TARGET_ORIGIN = '*'
 
+// Host -> iframe: stop proctoring (detection, recording and camera). Send with
+// iframe.contentWindow.postMessage({ type: 'stop-proctoring' }, '*').
+export const PARENT_STOP_COMMAND = 'stop-proctoring'
+
+// Iframe -> host reply to PARENT_STOP_COMMAND, sent once in-flight clips are
+// uploaded: { type: 'proctoring-stopped', eventType: null, message: 'Proctoring stopped' }.
+export const PROCTORING_STOPPED_EVENT = 'proctoring-stopped'
+
 function isEmbedded(): boolean {
   return typeof window !== 'undefined' && window.parent !== window
 }

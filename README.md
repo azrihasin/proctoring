@@ -73,6 +73,42 @@ Output is written to `dist/`. Preview a build locally with:
 npm run preview
 ```
 
+## Project Structure
+
+```
+src/
+  App.tsx                    Page layout only; all logic comes from useProctoring
+  api/                       Backend calls, one axios client
+    httpClient.ts              axios instance on VITE_API_BASE_URL
+    proctorApi.ts              POST /proctor/event, POST /proctor/upload
+    kycApi.ts                  GET /kyc/getPhoto (KYC selfie)
+  constants/                 Every tunable value
+    featureFlags.ts            ENABLE_HEAD_TURN, ENABLE_EYES_OFF_SCREEN, hidden debug panels
+    thresholds.ts              Episode gaps, cooldowns, per-detector thresholds
+    recording.ts               Clip length, bitrate, stop upload timeout
+    models.ts                  MediaPipe / face-api model URLs and options
+    ui.ts                      Toast and debug log settings
+  types/                     Shared types (ViolationType, RecordedVideo, ...)
+  proctoring/                Detection and violation logic
+    useProctoring.ts           Session orchestrator: start, stop, every violation path
+    useVisionDetection.ts      Loads MediaPipe, runs the 10 FPS loop
+    frameAnalyzer.ts           One frame -> which violations fired (plain class)
+    violationLedger.ts         Episodes, cooldowns, violation entries (plain class)
+    violationTypes.ts          Per-type eventType, log text, parent message
+    useFaceProctoring.ts       Wrong-face check (face-api.js vs KYC selfie)
+    detectors/                 phone, headTurn, eyesOffScreen, headPose, overlays, models
+  hooks/                     React hooks: camera, clip recorder, toasts, debug log,
+                             tab switch, host stop command, strings
+  components/
+    proctoring/                WebcamPanel, WarningToastStack
+    debug/                     DebugLogPanel, OverlayMenu, RecordedVideosPanel (?debug=true)
+    ui/                        shadcn/ui primitives
+  lib/                       config, i18n, parentMessenger, URL params, media/time helpers
+```
+
+The detectors, `FrameAnalyzer` and `ViolationLedger` have no React dependency, so they can be
+unit-tested on their own.
+
 ## Features
 
 - **Real-time webcam monitoring** — uses the candidate's webcam feed for continuous, on-device analysis for the duration of the exam session. No footage is analyzed server-side; detection runs entirely in the browser.
@@ -123,15 +159,17 @@ plus the gap.
 | Eyes off screen | disabled (`ENABLE_EYES_OFF_SCREEN = false`) | 3s | — | — |
 
 The gaps are `EPISODE_GAP_MS` (3s) and `WRONG_FACE_EPISODE_GAP_MS` (60s) in
-[src/App.tsx](src/App.tsx). Face-mismatch thresholds are in
-[src/proctoring/useFaceProctoring.ts](src/proctoring/useFaceProctoring.ts).
+[src/constants/thresholds.ts](src/constants/thresholds.ts), together with the face-mismatch and
+every other detection threshold. Episode bookkeeping is in
+[src/proctoring/violationLedger.ts](src/proctoring/violationLedger.ts).
 
 The violation entry in the on-screen list has its own window: it starts 10s before detection and
 ends 10s after the last detection.
 
 ## Detection Models
 
-Detection runs entirely client-side in [src/App.tsx](src/App.tsx), using three independently loaded
+Detection runs entirely client-side ([src/proctoring/frameAnalyzer.ts](src/proctoring/frameAnalyzer.ts)
+and [src/proctoring/detectors/](src/proctoring/detectors/)), using three independently loaded
 MediaPipe Tasks Vision models plus two checks that don't require a model. Each violation type uses
 its own model — swapping one does not affect the others.
 
@@ -157,7 +195,7 @@ threshold for real phones.
 
 The wrong-face check ([src/proctoring/useFaceProctoring.ts](src/proctoring/useFaceProctoring.ts))
 compares the candidate's live webcam face with their KYC selfie once every second
-(`TICK_INTERVAL_MS = 1000`). On each check, face-api.js detects the face in the current video frame,
+(`TICK_INTERVAL_MS = 1000`, thresholds in [src/constants/thresholds.ts](src/constants/thresholds.ts)). On each check, face-api.js detects the face in the current video frame,
 computes its face descriptor and measures the Euclidean distance to the KYC selfie's descriptor. A
 distance above 0.7 (`DISTANCE_THRESHOLD`) counts as a mismatch and 0.7 or below counts as a match. A
 check is skipped, and counts as neither a match nor a mismatch, when the previous check is still
@@ -178,7 +216,7 @@ postMessage `message` below are always English, regardless of `lang`.
 ## Event Reporting
 
 Every violation is reported to two independent destinations, both driven from the same `eventType`
-value (`getEventTypeFromDetectionType` in [src/App.tsx](src/App.tsx)) so they always agree:
+value (`VIOLATIONS` in [src/proctoring/violationTypes.ts](src/proctoring/violationTypes.ts)) so they always agree:
 
 - **Backend API** — `POST {VITE_API_BASE_URL}/proctor/event` with
   `{ sessionId, timestamp, eventType }`. The base URL depends on the build mode (see
@@ -201,3 +239,81 @@ The postMessage is sent immediately and never waits for the API response.
 | Face Mismatch (`wrong_face`) | `face-mismatch` | `face-mismatch` | `Face Mismatch` |
 | Eyes Off Screen (`eyes_off_screen`) | `eyes-off-screen` | `eyes-off-screen` | `Looking Away` |
 | Head Turned Away (`head_turned`) | `head-turned` | `head-turned` | `Head Turned Away` |
+
+## Stopping Proctoring from the Host
+
+The host (parent page that embeds this app in an `<iframe>`) can end proctoring without closing
+the tab, e.g. when the candidate submits the exam or time runs out. There is no JS function to
+call across the iframe; the host talks to the proctor with `postMessage`.
+
+**Message contract**
+
+| Direction | `event.data` |
+|---|---|
+| Host → proctor iframe | `{ type: 'stop-proctoring' }` |
+| Proctor iframe → host (reply) | `{ type: 'proctoring-stopped', eventType: null, message: 'Proctoring stopped' }` |
+
+**Host steps**
+
+1. Send `{ type: 'stop-proctoring' }` to the iframe's `contentWindow`.
+2. Wait for the `proctoring-stopped` reply (usually a few seconds, at most ~30 s).
+3. Only then remove the iframe, navigate away, or show the result page.
+
+**Copy-paste helper for the host**
+
+```js
+/**
+ * Stops proctoring in the embedded proctor iframe.
+ * Resolves true when the proctor confirms, false if no reply in time.
+ */
+function stopProctoring(iframe, timeoutMs = 35000) {
+  return new Promise((resolve) => {
+    const onMessage = (event) => {
+      // Only accept the reply from this iframe.
+      if (event.source !== iframe.contentWindow) return
+      if (event.data?.type !== 'proctoring-stopped') return
+      cleanup()
+      resolve(true)
+    }
+    const timer = setTimeout(() => { cleanup(); resolve(false) }, timeoutMs)
+    const cleanup = () => {
+      clearTimeout(timer)
+      window.removeEventListener('message', onMessage)
+    }
+
+    // Listen first, then send, so a fast reply is not missed.
+    window.addEventListener('message', onMessage)
+    // Replace '*' with the proctor's origin (e.g. 'https://proctor.example.com') to lock it down.
+    iframe.contentWindow.postMessage({ type: 'stop-proctoring' }, '*')
+  })
+}
+
+// Usage, e.g. on exam submit:
+const iframe = document.getElementById('proctor') // <iframe id="proctor" allow="camera" src="...">
+await stopProctoring(iframe)
+iframe.remove() // safe now: pending clips are uploaded
+```
+
+The `timeoutMs` default (35 s) is a little above the proctor's own 30 s upload cap, so the
+host normally gets the reply. If the helper resolves `false`, the host can still continue; at worst
+a clip that was uploading is lost.
+
+The same `message` listener also receives `{ type: 'violation', ... }` events (see
+[Event Reporting](#event-reporting)); check `event.data.type` to tell them apart.
+
+**What the proctor does**
+
+On `stop-proctoring` the proctor (`stopProctoring` in [src/proctoring/useProctoring.ts](src/proctoring/useProctoring.ts)):
+
+1. Stops all detection (MediaPipe loop and wrong-face checks). No more violations, toasts,
+   `/event` calls or postMessages are sent after this point.
+2. Cuts any violation clip that is still recording short, then finalizes and uploads it as usual.
+   The upload's `endTime` is when the clip actually stopped.
+3. Turns the camera off and shows "Exam has ended" (translated by `lang`).
+4. Replies `{ type: 'proctoring-stopped', eventType: null, message: 'Proctoring stopped' }`
+   once those uploads finish, or after 30 s (`STOP_UPLOAD_TIMEOUT_MS`) if an upload is stuck.
+
+Wait for `proctoring-stopped` before removing the iframe, or a clip still uploading may be lost.
+The stop is final until the page reloads. Each repeat of `stop-proctoring` gets its own reply.
+Only messages from `window.parent` are accepted. Opened directly (not embedded), you can test it
+from the browser console with `window.postMessage({ type: 'stop-proctoring' }, '*')`.

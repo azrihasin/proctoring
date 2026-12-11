@@ -51,7 +51,7 @@ function cropVideoToElement(
 
   // Check if elements are valid
   if (!cropRect || !baseRect) {
-    console.error('❌ Invalid bounding rectangles')
+    console.error('Invalid bounding rectangles')
     return null
   }
 
@@ -86,7 +86,7 @@ function cropVideoToElement(
     !Number.isFinite(relW) ||
     !Number.isFinite(relH)
   ) {
-    console.error('❌ Invalid relative coordinates after clamping:', { relX, relY, relW, relH, cropRect, baseRect })
+    console.error('Invalid relative coordinates after clamping:', { relX, relY, relW, relH, cropRect, baseRect })
     return null
   }
 
@@ -135,9 +135,9 @@ export default function EKYC({ onComplete }: EKYCProps) {
   const [needsBackCapture, setNeedsBackCapture] = useState(false)
 
   const webcamRef = useRef<Webcam>(null)
-  const webcamBoxRef = useRef<HTMLDivElement>(null) // ✅ wrapper div of webcam background
-  const deviceRef = useRef<HTMLDivElement>(null) // ✅ device container (phone box) - base coordinate space
-  const captureAreaRef = useRef<HTMLDivElement>(null) // ✅ shared ref for capture area element
+  const webcamBoxRef = useRef<HTMLDivElement>(null) // Wrapper div of the webcam background
+  const deviceRef = useRef<HTMLDivElement>(null) // Device container (phone box): base coordinate space
+  const captureAreaRef = useRef<HTMLDivElement>(null) // Shared ref for the capture area element
 
   const handleDocumentSelect = (type: DocumentType) => {
     setSelectedDocument(type)
@@ -145,7 +145,7 @@ export default function EKYC({ onComplete }: EKYCProps) {
     setCurrentStep('document_capture_front')
   }
 
-  // ✅ ONLY captures what's inside the capture area element
+  // Captures only what is inside the capture area element
   const handleCaptureDocument = useCallback(() => {
     setIsCapturing(true)
 
@@ -264,7 +264,7 @@ export default function EKYC({ onComplete }: EKYCProps) {
     })
   }, [])
 
-  // ✅ ONLY captures what's inside the capture area element (same as front)
+  // Captures only what is inside the capture area element (same as front)
   const handleCaptureDocumentBack = useCallback(() => {
     setIsCapturing(true)
 
@@ -383,7 +383,7 @@ export default function EKYC({ onComplete }: EKYCProps) {
     })
   }, [])
 
-  // ✅ Captures the whole webcam image for selfie
+  // Captures the whole webcam image for the selfie
   const handleCaptureSelfie = useCallback(() => {
     setIsCapturing(true)
     setTimeout(() => {

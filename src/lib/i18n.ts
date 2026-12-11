@@ -6,6 +6,8 @@
 // `message` posted to the host application stay in English so those contracts
 // don't change with the candidate's language.
 
+import type { ViolationType } from '@/types/proctoring'
+
 export type Lang = 'en' | 'ms'
 
 export function getLangFromUrl(): Lang {
@@ -13,17 +15,9 @@ export function getLangFromUrl(): Lang {
   return lang === 'ms' ? 'ms' : 'en'
 }
 
-export type ViolationLabelKey =
-  | 'potential_prohibited_object'
-  | 'multiple_faces'
-  | 'face_not_visible'
-  | 'tab_switch'
-  | 'wrong_face'
-  | 'eyes_off_screen'
-  | 'head_turned'
-  | 'default'
+export type ViolationLabelKey = ViolationType | 'default'
 
-type Strings = {
+export type Strings = {
   warning: string
   dismissWarning: string
   violations: Record<ViolationLabelKey, string>
@@ -33,6 +27,7 @@ type Strings = {
   cameraFailed: string
   cameraAllowAndRefresh: string
   requestingCamera: string
+  proctoringEnded: string
 }
 
 export const STRINGS: Record<Lang, Strings> = {
@@ -55,6 +50,7 @@ export const STRINGS: Record<Lang, Strings> = {
     cameraFailed: 'Failed to access camera. Please check your camera permissions.',
     cameraAllowAndRefresh: 'Please allow camera access and refresh the page.',
     requestingCamera: 'Requesting camera access...',
+    proctoringEnded: 'Exam has ended. The camera is now off.',
   },
   ms: {
     warning: 'Amaran',
@@ -75,5 +71,6 @@ export const STRINGS: Record<Lang, Strings> = {
     cameraFailed: 'Gagal mengakses kamera. Sila semak kebenaran kamera anda.',
     cameraAllowAndRefresh: 'Sila benarkan akses kamera dan muat semula halaman.',
     requestingCamera: 'Meminta akses kamera...',
+    proctoringEnded: 'Peperiksaan telah tamat. Kamera kini dimatikan.',
   },
 }

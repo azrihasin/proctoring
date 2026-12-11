@@ -1,35 +1,25 @@
 import { useEffect, useRef } from 'react'
 import * as faceapi from '@vladmandic/face-api'
-import { API_BASE_URL } from '@/lib/config'
+import { fetchKycSelfie } from '@/api/kycApi'
+import { FACE_API_MODEL_URL } from '@/constants/models'
+import {
+  DISTANCE_THRESHOLD,
+  GRACE_OPEN_COUNT,
+  RESOLVE_COUNT,
+  TICK_INTERVAL_MS,
+  VISIBLE_RESUME_GRACE_MS,
+} from '@/constants/thresholds'
 
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
-const MODEL_URL = '/models'
-const KYC_URL = `${API_BASE_URL}/kyc/getPhoto`
+// Tuning constants (DISTANCE_THRESHOLD etc.) live in src/constants/thresholds.ts.
+
+/** The <Webcam> element rendered by WebcamPanel. */
 const VIDEO_ELEMENT_ID = 'proctoring-video'
-
-// face-api descriptors are compared with Euclidean distance (the metric
-// FaceMatcher uses). Smaller distance = more similar. Same person is typically
-// < 0.5, a different person is typically > 0.6. Cosine similarity is NOT a
-// reliable metric here because the descriptors are not normalized — different
-// people routinely score 0.85–0.95, so a mismatch would never be flagged.
-// 0.6 is face-api's same-person boundary (the dlib model was trained to keep
-// each identity within a 0.6 radius), so the same candidate with a turned head,
-// different lighting or an older KYC photo often lands just above it. For
-// flagging a DIFFERENT person, mismatch sits above that with a buffer:
-// borderline 0.6–0.7 readings are not penalized. Tune with real distances.
-const DISTANCE_THRESHOLD = 0.7 // above => mismatch
-const GRACE_OPEN_COUNT = 5 // consecutive mismatching ticks required to open
-const RESOLVE_COUNT = 3 // consecutive matching ticks required to resolve
-const TICK_INTERVAL_MS = 1000 // run a comparison every 1 second
-// After the tab becomes visible again, wait this long before comparing. While
-// hidden, comparisons are skipped entirely: that period is already covered by
-// the tab_switch violation, and readings are slowed (tfjs readback ~1s/op).
-const VISIBLE_RESUME_GRACE_MS = 3000
 
 export interface FaceProctoringParams {
   sessionId: string | null
+  // false stops the checker (clears its interval) and keeps it from starting.
+  // Used when the host stops proctoring. Defaults to true.
+  enabled?: boolean
   // Called on every tick while the live face does not match the KYC selfie.
   // `distance` is the Euclidean distance at detection time (higher = less similar).
   onMismatch: (distance: number) => void
@@ -48,9 +38,9 @@ let modelsPromise: Promise<void> | null = null
 function loadModels(): Promise<void> {
   if (!modelsPromise) {
     modelsPromise = (async () => {
-      await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL)
-      await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL)
-      await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+      await faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_API_MODEL_URL)
+      await faceapi.nets.faceLandmark68Net.loadFromUri(FACE_API_MODEL_URL)
+      await faceapi.nets.faceRecognitionNet.loadFromUri(FACE_API_MODEL_URL)
     })()
   }
   return modelsPromise
@@ -106,13 +96,8 @@ function base64ToImage(base64: string): Promise<HTMLImageElement> {
 }
 
 async function fetchKycDescriptor(sessionId: string): Promise<Float32Array | null> {
-  const url = `${KYC_URL}?sessionId=${encodeURIComponent(sessionId)}&photoType=selfie`
-  const res = await fetch(url)
-  if (!res.ok) {
-    throw new Error(`KYC getPhoto failed: ${res.status} ${res.statusText}`)
-  }
   // The endpoint may return a raw base64 string or a JSON object wrapping it.
-  const text = await res.text()
+  const text = await fetchKycSelfie(sessionId)
   let base64 = text
   try {
     base64 = pickBase64(JSON.parse(text))
@@ -134,7 +119,7 @@ async function fetchKycDescriptor(sessionId: string): Promise<Float32Array | nul
 // the onMismatch / onMatch callbacks so the host can funnel them through the
 // same violation-log / event / upload pipeline as every other violation type.
 // ---------------------------------------------------------------------------
-export function useFaceProctoring({ sessionId, onMismatch, onMatch, onStatus }: FaceProctoringParams) {
+export function useFaceProctoring({ sessionId, enabled = true, onMismatch, onMatch, onStatus }: FaceProctoringParams) {
   // State-machine bookkeeping that must survive across interval ticks.
   const kycDescriptorRef = useRef<Float32Array | null>(null)
   const openRef = useRef(false) // whether a mismatch incident is currently open
@@ -156,8 +141,12 @@ export function useFaceProctoring({ sessionId, onMismatch, onMatch, onStatus }: 
   const status = (message: string) => onStatusRef.current?.(message)
 
   useEffect(() => {
+    if (!enabled) {
+      status('Wrong-face check stopped')
+      return
+    }
     if (!sessionId) {
-      console.warn('⚠️ useFaceProctoring: missing sessionId, proctoring disabled')
+      console.warn('useFaceProctoring: missing sessionId, proctoring disabled')
       status('Wrong-face check DISABLED: no sessionId/idNo in URL')
       return
     }
@@ -196,7 +185,7 @@ export function useFaceProctoring({ sessionId, onMismatch, onMatch, onStatus }: 
 
         // NOTE: this does not consult MediaPipe — it compares whichever face
         // face-api's SSD detector finds. Face count / absence are handled by
-        // the MediaPipe violations in App.tsx.
+        // the MediaPipe violations in src/proctoring/frameAnalyzer.ts.
         const descriptor = await extractDescriptor(video)
         if (!descriptor) return // descriptor occasionally unavailable; skip this tick
         // The tab may have been hidden while the descriptor was computing.
@@ -205,8 +194,8 @@ export function useFaceProctoring({ sessionId, onMismatch, onMatch, onStatus }: 
         const distance = euclideanDistance(descriptor, baseline)
         const isMismatch = distance > DISTANCE_THRESHOLD
         console.debug(
-          `🧑‍🤝‍🧑 face distance=${distance.toFixed(3)} (threshold ${DISTANCE_THRESHOLD}) -> ${
-            isMismatch ? 'MISMATCH' : 'match'
+          `Face distance=${distance.toFixed(3)} (threshold ${DISTANCE_THRESHOLD}): ${
+            isMismatch ? 'mismatch' : 'match'
           }`,
         )
         // Surface the live reading so the host can confirm the checker is alive
@@ -249,7 +238,7 @@ export function useFaceProctoring({ sessionId, onMismatch, onMatch, onStatus }: 
           }
         }
       } catch (error) {
-        console.error('❌ Face proctoring tick error:', error)
+        console.error('Face proctoring tick error:', error)
       } finally {
         tickRunningRef.current = false
       }
@@ -263,18 +252,18 @@ export function useFaceProctoring({ sessionId, onMismatch, onMatch, onStatus }: 
         const descriptor = await fetchKycDescriptor(sessionId)
         if (cancelled) return
         if (!descriptor) {
-          console.error('❌ Could not extract a face descriptor from the KYC selfie')
+          console.error('Could not extract a face descriptor from the KYC selfie')
           status('Wrong-face check DISABLED: KYC selfie has no detectable face')
           return
         }
         kycDescriptorRef.current = descriptor
-        console.log('✅ KYC baseline descriptor ready, starting face proctoring')
+        console.log('KYC baseline descriptor ready, starting face proctoring')
         status('Wrong-face check active: KYC baseline ready')
         intervalId = window.setInterval(() => {
           void tick()
         }, TICK_INTERVAL_MS)
       } catch (error) {
-        console.error('❌ Face proctoring initialization failed:', error)
+        console.error('Face proctoring initialization failed:', error)
         status(
           `Wrong-face check FAILED to start: ${
             error instanceof Error ? error.message : String(error)
@@ -293,5 +282,5 @@ export function useFaceProctoring({ sessionId, onMismatch, onMatch, onStatus }: 
       aboveCountRef.current = 0
       tickRunningRef.current = false
     }
-  }, [sessionId])
+  }, [sessionId, enabled])
 }
