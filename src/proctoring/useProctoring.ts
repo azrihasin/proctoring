@@ -18,7 +18,7 @@ import { ViolationLedger } from '@/proctoring/violationLedger'
 import { VIOLATIONS } from '@/proctoring/violationTypes'
 import type { OverlayFlags, ViolationType } from '@/types/proctoring'
 
-const NO_OVERLAYS: OverlayFlags = { person: false, phone: false, eyes: false, headTurn: false }
+const NO_OVERLAYS: OverlayFlags = { person: false, phone: false, eyes: false, headTurn: false, hands: false }
 
 /**
  * The proctoring session: camera, detection, violation episodes, clips, host
@@ -102,19 +102,19 @@ export function useProctoring() {
     overlaysRef,
     onViolation: handleDetectedViolation,
   })
-  const { modelsLoaded, stop: stopDetection, resetForExam, resetPhoneCount } = detection
+  const { modelsLoaded, stop: stopDetection, resetForExam, resetPhoneVerification } = detection
 
   useTabSwitch({
     isActiveRef: isExamActiveRef,
     onHidden: () => {
       const detectionTime = new Date()
-      resetPhoneCount()
+      resetPhoneVerification()
       ledger.markSeen('tab_switch', Date.now())
       addViolation('tab_switch')
       recordClip('tab_switch', detectionTime)
     },
     onVisible: () => {
-      if (ledger.end('tab_switch', Date.now())) resetPhoneCount()
+      if (ledger.end('tab_switch', Date.now())) resetPhoneVerification()
     },
   })
 

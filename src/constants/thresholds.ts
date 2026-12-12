@@ -49,15 +49,148 @@ export const MULTIPLE_FACES_THRESHOLD_MS = 150
  */
 export const FACE_NOT_VISIBLE_STARTUP_GRACE_MS = 3000
 
+// Face covered by the candidate's own hand (FaceOcclusionTracker): not
+// face_not_visible. Pilot feedback: rubbing the eyes or the face in the hands
+// was reported as "Wajah Tidak Kelihatan".
+
+/** Each side of the last seen face box is pushed out by this fraction of its size. */
+export const FACE_OCCLUSION_BOX_EXPANSION = 0.25
+/** Hand landmarks (of 21) inside that box that count as covering the face; the palm centre inside also counts. */
+export const FACE_OCCLUSION_MIN_LANDMARKS = 5
+/** The last face position is only trusted for this long after the face was last visible (or covered). */
+export const FACE_OCCLUSION_ANCHOR_MAX_AGE_MS = 5000
+/** The face still counts as covered this long after the hand landmarker last saw the hand over it. */
+export const FACE_OCCLUSION_GRACE_MS = 1000
+/** Covered longer than this without the face showing, it is reported as face_not_visible again. */
+export const FACE_OCCLUSION_MAX_MS = 30000
+
 // ---------------------------------------------------------------------------
 // Phone (ObjectDetector)
 // ---------------------------------------------------------------------------
 
+/**
+ * Kept low on purpose: a higher threshold misses real phones on weak webcams or
+ * in poor light. False positives (e.g. gaming-chair parts) are rejected by the
+ * hand verification below instead.
+ */
 export const PHONE_SCORE_THRESHOLD = 0.42
-/** Consecutive phone frames before a phone violation fires. */
-export const PHONE_REQUIRED_CONSECUTIVE_FRAMES = 2
+/**
+ * Phone score threshold while the frame is low light (LowLightEnhancer
+ * active). In a dark room the phone scores lower even after brightening, and
+ * the hand verification still filters the extra candidates.
+ */
+export const PHONE_LOW_LIGHT_SCORE_THRESHOLD = 0.3
 /** Minimum time between repeat phone triggers. */
 export const PHONE_DEBOUNCE_MS = 800
+
+// Where the object detector looks (PhoneScanner): square crops, because it
+// squashes a whole 16:9 frame to a square, which shrinks and distorts a phone.
+
+/** Frames at least this wide (width / height) are searched as a left and a right square, in turns. */
+export const PHONE_SQUARE_SPLIT_MIN_ASPECT = 1.15
+/** Side of the square around a phone seen recently, as a multiple of its longer side. */
+export const PHONE_FOLLOW_SPAN = 2.5
+/** Smallest follow square, as a fraction of the frame's shorter side. */
+export const PHONE_FOLLOW_MIN_SIDE = 0.5
+
+// Hand zoom: one more pass on a square around each hand.
+
+/** Zoom square side as a multiple of the hand landmarks' extent (a held phone reaches past the hand). */
+export const PHONE_HAND_ZOOM_HAND_SPAN = 3
+/** Smallest zoom square, as a fraction of the frame's shorter side (keeps context for a small hand). */
+export const PHONE_HAND_ZOOM_MIN_SIDE = 0.35
+/** Two hands' squares become one when that square is at most this much larger than the bigger one. */
+export const PHONE_HAND_ZOOM_MERGE_GROWTH = 1.3
+/** With no phone detected or tracked, hands are found and zoomed this often (every frame otherwise). */
+export const PHONE_HAND_ZOOM_IDLE_INTERVAL_MS = 300
+/** Boxes from two squares at this IoU or more are the same object; the higher score is kept. */
+export const PHONE_CANDIDATE_MERGE_IOU = 0.5
+
+// Hand verification (PhoneVerifier). Distances are in "hand scales": the
+// wrist-to-middle-knuckle length of the hand, so they do not depend on how far
+// the candidate sits from the camera.
+
+/** Each side of the phone box is pushed out by this fraction of its size before landmarks are tested. */
+export const PHONE_BOX_EXPANSION = 0.15
+/** Landmarks inside the expanded box (with at least one fingertip) that count as holding it. */
+export const PHONE_HELD_MIN_LANDMARKS = 4
+/** Landmarks inside the expanded box that count as holding it when the palm centre is inside too. */
+export const PHONE_PALM_MIN_LANDMARKS = 3
+/** A hand within this many hand scales of the box is near it (not holding, not away). */
+export const PHONE_HAND_NEAR_DISTANCE = 1.0
+/**
+ * A hand this close to the box without a clear grip is touching it: it counts
+ * neither for nor against holding, because the fingers behind a phone are
+ * guessed by the hand model.
+ */
+export const PHONE_HAND_TOUCH_DISTANCE = 0.25
+
+// Tracking: phone candidates keep one id across frames.
+
+/** A candidate continues a track at this IoU or more... */
+export const PHONE_TRACK_IOU_MIN = 0.3
+/** ...or when its centre moved less than this fraction of the larger box diagonal. */
+export const PHONE_TRACK_CENTER_MAX = 0.6
+/** A track not seen for this long is dropped with its history. */
+export const PHONE_TRACK_MAX_MISSING_MS = 1500
+
+// Hand-object movement. It can only strengthen or weaken evidence; a phone
+// held still is judged on contact alone.
+
+export const PHONE_MOTION_WINDOW_MS = 1000
+/** Path length (fraction of the frame diagonal) below which a box or hand counts as still. */
+export const PHONE_MOTION_MIN_PATH = 0.02
+/** Cosine of hand vs object displacement at or above which they move together. */
+export const PHONE_MOTION_CORRELATION_MIN = 0.6
+/** Spread of the hand-to-object offset (hand scales) at or below which their relative position is stable. */
+export const PHONE_RELATIVE_STABILITY_MAX = 0.35
+/** The hand travelled this far (frame diagonal) while the object stayed still: they are not attached. */
+export const PHONE_DECOUPLED_HAND_PATH = 0.06
+
+// Temporal verification (PhoneAlertGate), per tracked object, on the hand
+// evidence above rather than on raw detections. EfficientDet-Lite2 at 0.42
+// finds a held phone on only some frames, so the gate counts held frames, not
+// detections: missed frames cost nothing as long as the held ones add up.
+
+export const PHONE_VERIFY_WINDOW_MS = 1500
+/**
+ * Held observations (object detected, hand holding it) needed in the window.
+ * 2 on separate frames is as fast as the detector-only gate was; hand contact
+ * is what keeps background objects out, not the frame count.
+ */
+export const PHONE_VERIFY_MIN_HELD = 2
+/** First to last held observation must span at least this long: two separate frames (~100ms apart, with jitter). */
+export const PHONE_VERIFY_MIN_SPAN_MS = 50
+
+/**
+ * Share of the window's observations with hand evidence (held / near / away)
+ * that must show the phone held. Frames without usable hand landmarks count
+ * neither way.
+ */
+export const PHONE_VERIFY_HELD_RATIO = 0.7
+/** Observations in the window before an object can be rejected as background. */
+export const PHONE_VERIFY_MIN_OBSERVATIONS = 5
+/** Share with hands visible but away from the object that marks it as background. */
+export const PHONE_BACKGROUND_RATIO = 0.7
+/** Share with no hand landmarks that makes the object uncertain. */
+export const PHONE_UNCERTAIN_RATIO = 0.5
+
+/** Hand Landmarker rate in debug mode with the hand overlay on and no phone candidate. */
+export const HAND_LANDMARKER_DEBUG_INTERVAL_MS = 100
+
+// Low light (LowLightEnhancer): in a dark room the phone frame is brightened
+// (auto-levels) before the object detector and hand landmarker see it.
+// Simulated on COCO phone photos with EfficientDet-Lite2: at mean luma 0.14,
+// phones caught 52% -> 63% (68% with the 0.30 threshold; 68% in normal light).
+
+/** Mean frame luma (0..1) below which the frame counts as low light. */
+export const LOW_LIGHT_ENTER_LUMA = 0.3
+/** Mean frame luma above which it stops counting as low light (hysteresis). */
+export const LOW_LIGHT_EXIT_LUMA = 0.35
+/** Upper limit on the brightening gain; more mostly amplifies sensor noise. */
+export const LOW_LIGHT_MAX_GAIN = 4
+/** How often the frame brightness is measured. */
+export const LOW_LIGHT_SAMPLE_INTERVAL_MS = 500
 
 // ---------------------------------------------------------------------------
 // Head turn (FaceLandmarker yaw)

@@ -21,9 +21,9 @@ type ViolationMeta = {
 export const VIOLATIONS: Record<ViolationType, ViolationMeta> = {
   potential_prohibited_object: {
     eventType: 'potential-prohibited-object',
-    logMessage: score => `Possible Phone Usage (${((score || 0) * 100).toFixed(1)}%)`,
+    logMessage: score => `Potential Prohibited Object (${((score || 0) * 100).toFixed(1)}%)`,
     parentMessage: 'Potential prohibited object detected',
-    logTimer: false,
+    logTimer: true,
   },
   face_not_visible: {
     eventType: 'face-not-visible',

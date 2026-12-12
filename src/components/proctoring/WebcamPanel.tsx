@@ -2,6 +2,7 @@ import type { RefObject } from 'react'
 import Webcam from 'react-webcam'
 import { Card, CardContent } from '@/components/ui/card'
 import { WarningToastStack } from '@/components/proctoring/WarningToastStack'
+import { WEBCAM_MIRRORED } from '@/constants/ui'
 import { useStrings } from '@/hooks/useStrings'
 import type { WarningToast } from '@/types/proctoring'
 
@@ -63,7 +64,7 @@ export function WebcamPanel({
                 onUserMedia={onUserMedia}
                 onUserMediaError={onUserMediaError}
                 className="w-full h-full object-cover"
-                mirrored={false}
+                mirrored={WEBCAM_MIRRORED}
               />
               {!webcamReady && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black bg-opacity-50 text-white">
@@ -72,10 +73,12 @@ export function WebcamPanel({
               )}
             </>
           )}
+          {/* Same object-fit and flip as the video, so overlays drawn in video
+              pixels stay on the image whatever the camera's aspect ratio. */}
           <canvas
             ref={canvasRef}
-            className="absolute top-0 left-0 w-full h-full pointer-events-none"
-            style={{ zIndex: 10 }}
+            className="absolute top-0 left-0 w-full h-full object-cover pointer-events-none"
+            style={{ zIndex: 10, transform: WEBCAM_MIRRORED ? 'scaleX(-1)' : undefined }}
           />
           <WarningToastStack toasts={toasts} onDismiss={onDismissToast} />
         </div>

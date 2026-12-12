@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { DETECTION_INTERVAL_MS } from '@/constants/thresholds'
 import { useLatestRef } from '@/hooks/useLatestRef'
-import { closeVisionModels, createVisionModels } from '@/proctoring/detectors/visionModels'
+import { closeVisionModels, createVisionModels, warmUpVisionModels } from '@/proctoring/detectors/visionModels'
 import { FrameAnalyzer } from '@/proctoring/frameAnalyzer'
 import type { ViolationLedger } from '@/proctoring/violationLedger'
 import type { OverlayFlags, ViolationType } from '@/types/proctoring'
@@ -15,7 +15,7 @@ type Params = {
 }
 
 /**
- * Loads the MediaPipe models, then analyzes a frame every DETECTION_INTERVAL_MS
+ * Loads and warms up the MediaPipe models, then analyzes a frame every DETECTION_INTERVAL_MS
  * until stop() is called or the component unmounts.
  */
 export function useVisionDetection({ ledger, getVideo, canvasRef, overlaysRef, onViolation }: Params) {
@@ -64,7 +64,10 @@ export function useVisionDetection({ ledger, getVideo, canvasRef, overlaysRef, o
     }
 
     createVisionModels()
-      .then(loaded => {
+      .then(async loaded => {
+        // Warm-up failure is not fatal: the first exam frame compiles instead.
+        await warmUpVisionModels(loaded, () => cancelled)
+          .catch(error => console.warn('MediaPipe warm-up failed:', error))
         if (cancelled) {
           closeVisionModels(loaded)
           return
@@ -103,9 +106,9 @@ export function useVisionDetection({ ledger, getVideo, canvasRef, overlaysRef, o
     analyzerRef.current?.resetForExam(Date.now())
   }, [])
 
-  const resetPhoneCount = useCallback(() => {
-    analyzerRef.current?.resetPhoneCount()
+  const resetPhoneVerification = useCallback(() => {
+    analyzerRef.current?.resetPhoneVerification()
   }, [])
 
-  return { modelsLoaded, stop, resetForExam, resetPhoneCount }
+  return { modelsLoaded, stop, resetForExam, resetPhoneVerification }
 }

@@ -53,4 +53,6 @@ export type OverlayFlags = {
   phone: boolean
   eyes: boolean
   headTurn: boolean
+  /** Hand skeletons; also keeps the Hand Landmarker running without a phone candidate. */
+  hands: boolean
 }

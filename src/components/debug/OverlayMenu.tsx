@@ -9,6 +9,7 @@ const ITEMS: Array<{ key: keyof OverlayFlags; label: string }> = [
   { key: 'phone', label: 'Phone usage detection' },
   { key: 'eyes', label: 'Eye looking away detection' },
   { key: 'headTurn', label: 'Head turn detection' },
+  { key: 'hands', label: 'Hand landmarks' },
 ]
 
 type Props = {

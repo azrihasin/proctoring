@@ -41,9 +41,64 @@ function loadModels(): Promise<void> {
       await faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_API_MODEL_URL)
       await faceapi.nets.faceLandmark68Net.loadFromUri(FACE_API_MODEL_URL)
       await faceapi.nets.faceRecognitionNet.loadFromUri(FACE_API_MODEL_URL)
+      try {
+        await precompileShaders()
+      } catch (error) {
+        // Not fatal: the first descriptor then compiles the shaders itself.
+        console.warn('face-api shader precompile failed:', error)
+      }
     })()
   }
   return modelsPromise
+}
+
+/** The WebGL backend methods precompileShaders needs; absent on other backends. */
+type ParallelCompileBackend = {
+  checkCompileCompletionAsync?: () => Promise<boolean[]>
+  getUniformLocations?: () => void
+}
+
+/** tfjs calls face-api bundles but leaves out of its `tf` typings. */
+type TfRuntimeExtras = {
+  backend: () => unknown
+  getBackend: () => string
+  env: () => { set: (flag: string, value: boolean) => void }
+}
+
+/**
+ * Compiles the three nets' WebGL shaders in parallel (KHR_parallel_shader_compile)
+ * without running them. Otherwise the first descriptor, on the KYC selfie,
+ * compiles them one by one and blocks the main thread for ~6s on a browser with
+ * no shader cache (a candidate's first exam). Measured in Chrome: ~0.25s of
+ * blocking for this step plus ~0.25s for the first descriptor, which is
+ * bit-identical to one computed without it.
+ *
+ * The input size does not matter: each net resizes to its own fixed size.
+ */
+async function precompileShaders(): Promise<void> {
+  const tf = faceapi.tf
+  const tfExtras = tf as unknown as TfRuntimeExtras
+  const backend = tfExtras.backend() as ParallelCompileBackend
+  if (tfExtras.getBackend() !== 'webgl' || !backend.checkCompileCompletionAsync || !backend.getUniformLocations) return
+
+  const input = tf.zeros([150, 150, 3]) as faceapi.tf.Tensor3D
+  try {
+    const netInput = await faceapi.toNetInput(input)
+    tfExtras.env().set('ENGINE_COMPILE_ONLY', true)
+    try {
+      tf.tidy(() => {
+        faceapi.nets.ssdMobilenetv1.forwardInput(netInput)
+        faceapi.nets.faceLandmark68Net.forwardInput(netInput)
+        faceapi.nets.faceRecognitionNet.forwardInput(netInput)
+      })
+    } finally {
+      tfExtras.env().set('ENGINE_COMPILE_ONLY', false)
+    }
+    await backend.checkCompileCompletionAsync()
+    backend.getUniformLocations()
+  } finally {
+    input.dispose()
+  }
 }
 
 // ---------------------------------------------------------------------------
